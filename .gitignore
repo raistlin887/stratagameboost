@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.spec
+*.exe
+.venv/
+venv/
+_smoke_*/
+_diag/
+tests/screenshots/
+tests/_*/
+tests/hb_*.txt
+tests/*.pid
+*.log
