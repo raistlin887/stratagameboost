@@ -22,14 +22,16 @@ f = appmod.no_stata_prompt
 # ---- Stata 进程名识别：绝不能把本助手自己当成 Stata ----
 import engine  # noqa: E402
 
-for own in ("StataGameBoost.exe", "StataGameBoostTest.exe", "statagameboost.exe", "StataGameBoost"):
+for own in ("StataGameBoost.exe", "StataGameBoostTest.exe", "statagameboost.exe", "StataGameBoost",
+            "StrataGameBoost.exe", "StrataGameBoostTest.exe", "stratagameboost.exe", "StrataGameBoost"):
     assert not engine.is_stata_name(own), f"own exe misdetected as Stata: {own}"
+assert engine.is_excluded_app("StrataGameBoostTest.exe", r"I:\x\StrataGameBoostTest.exe")
 assert engine.is_excluded_app("StataGameBoostTest.exe", r"I:\x\StataGameBoostTest.exe")
 for real in ("StataMP-64.exe", "StataSE-64.exe", "StataBE-64.exe", "StataIC-64.exe",
              "StataMP.exe", "StataSE.exe", "StataIC.exe", "Stata.exe", "stata-mp", "stata-mp-64",
              "StataNowMP-64.exe", "StataNowSE-64.exe", "stata-64.exe", "StataNow.exe"):
     assert engine.is_stata_name(real), f"real Stata exe not detected: {real}"
-for other in ("StataGameBoost.exe", "Strata.exe", "strata-desktop.exe", "StataViewer.exe", "notstata.exe", "Stata18x.exe"):
+for other in ("StataGameBoost.exe", "StrataGameBoost.exe", "Strata.exe", "strata-desktop.exe", "StataViewer.exe", "notstata.exe", "Stata18x.exe"):
     assert not engine.is_stata_name(other), f"non-Stata misdetected: {other}"
 print("STATA NAME MATCH TESTS PASSED")
 

@@ -48,6 +48,6 @@ def snap(title: str, out: str, pad: int = 0) -> bool:
 
 
 if __name__ == "__main__":
-    title = sys.argv[1] if len(sys.argv) > 1 else "Stata 让路助手"
+    title = sys.argv[1] if len(sys.argv) > 1 else "Strata 让路助手"
     out = sys.argv[2] if len(sys.argv) > 2 else "tests/screenshots/window.png"
     snap(title, out)

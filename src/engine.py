@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Stata 让路助手核心逻辑：选择后台程序、挂起/回收、恢复与崩溃恢复。"""
+"""Strata 让路助手核心逻辑：选择后台程序、挂起/回收、恢复与崩溃恢复。"""
 from __future__ import annotations
 
 import json
@@ -17,8 +17,20 @@ import psutil
 import localai
 import winmem
 
-APP_ID = "StataGameBoost"
+APP_ID = "StrataGameBoost"
+LEGACY_APP_ID = "StataGameBoost"
 DATA_DIR = Path(os.environ.get("SGB_DATA_DIR") or (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_ID))
+if not os.environ.get("SGB_DATA_DIR"):
+    # 改名迁移：首次启动时把旧目录（StataGameBoost）里的配置复制过来，保留用户已保存的偏好
+    _legacy_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / LEGACY_APP_ID
+    if not DATA_DIR.exists() and _legacy_dir.exists():
+        try:
+            _legacy_cfg = _legacy_dir / "config.json"
+            if _legacy_cfg.exists():
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                (DATA_DIR / "config.json").write_bytes(_legacy_cfg.read_bytes())
+        except Exception:
+            pass
 STATE_FILE = DATA_DIR / "state.json"
 CONFIG_FILE = DATA_DIR / "config.json"
 LOG_FILE = DATA_DIR / "app.log"
@@ -32,7 +44,7 @@ VK_MENU = 0x12
 VK_G = 0x47
 
 # Stata 的可执行文件名：StataMP / StataSE / StataBE / StataIC（可带 -64/-32 或 now 前缀）。
-# 旧写法 ^(stata|statanow)[a-z0-9._-]*$ 会把本助手自己的 StataGameBoost.exe 误认成 Stata，已收紧。
+# 旧写法 ^(stata|statanow)[a-z0-9._-]*$ 会把本助手自己的 StataGameBoost.exe/StrataGameBoost.exe 误认成 Stata，已收紧。
 STATA_RE = re.compile(r"^stata(?:now)?[-_]?(?:mp|se|be|ic)?[-_]?(?:64|32)?$", re.I)
 
 # 绝不暂停/回收的进程名（去掉 .exe 后的小写名）
@@ -65,8 +77,8 @@ EXCLUDED_NAMES = {
     "armourycrateusersession", "nahimic", "voicemeeter", "voicemeeterpro",
     "voicemeeter8", "voicemeeter8x64", "soundswitch", "wave link", "elgato",
     "steelseries gg", "wooting", "keychron",
-    # 本助手自身、本地 AI 服务 Strata（名字与 Stata 相近，避免误伤）与 WorkBuddy
-    "statagameboost", "strata", "strata-desktop", "workbuddy", "workbuddy-app",
+    # 本助手自身（新旧进程名）、本地 AI 服务 Strata（名字与 Stata 相近，避免误伤）与 WorkBuddy
+    "statagameboost", "stratagameboost", "strata", "strata-desktop", "workbuddy", "workbuddy-app",
 }
 
 EXCLUDED_NAME_PARTS = (
@@ -234,11 +246,11 @@ def _env_pid_set(var: str) -> set[int]:
 
 
 def _is_own_app(name: str) -> bool:
-    """本助手自己（含测试构建 StataGameBoostTest.exe、其它已运行实例）。"""
+    """本助手自己（当前 StrataGameBoost.exe、旧名 StataGameBoost.exe、测试构建及其它已运行实例）。"""
     stem = _stem(name)
     if not stem:
         return False
-    if stem.startswith("statagameboost"):
+    if stem.startswith(("statagameboost", "stratagameboost")):
         return True
     if getattr(sys, "frozen", False):
         return stem == _stem(os.path.basename(sys.executable or ""))

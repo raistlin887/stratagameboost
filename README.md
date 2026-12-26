@@ -1,8 +1,8 @@
-# Stata 让路助手 (StataGameBoost)
+# Strata 让路助手 (StrataGameBoost)
 
-一个 Windows 桌面小工具：打游戏前一键把 **Stata**、后台程序以及本地 AI 大模型占用的**内存与显存**腾出来，再按一次全部恢复原样。只冻结/回收，不关闭程序，未保存内容不会丢失。
+一个 Windows 桌面小工具：打游戏前一键把 **Strata 本地 AI 引擎**（约 6 GB 显存 + 20 GB 内存）以及 **Stata（统计软件）**、后台程序占用的**内存与显存**腾出来，再按一次全部恢复原样。只冻结/回收，不关闭程序，未保存内容不会丢失。
 
-> A small Windows desktop utility: one click before gaming frees up **RAM and VRAM** held by **Stata**, background apps, and a local AI model; click again to restore everything. Processes are only frozen/trimmed, never closed — unsaved work is never lost.
+> A small Windows desktop utility: one click before gaming frees up **RAM and VRAM** held by the **Strata local AI engine** (~6 GB VRAM + ~20 GB RAM), **Stata**, and background apps; click again to restore everything. Processes are only frozen/trimmed, never closed — unsaved work is never lost.
 
 [中文](#中文说明) · [English](#english)
 
@@ -45,7 +45,7 @@ python src/app.py              # 从源码启动
 
 ```bash
 pyinstaller --noconfirm --clean --onefile --windowed --uac-admin ^
-  --name StataGameBoost --icon assets/app.ico --add-data "assets;assets" ^
+  --name StrataGameBoost --icon assets/app.ico --add-data "assets;assets" ^
   --paths src src/app.py
 ```
 
@@ -80,13 +80,14 @@ tools/         截图与点击辅助脚本
 
 | 变量 | 作用 |
 |---|---|
-| `SGB_DATA_DIR` | 覆盖状态/配置/日志目录（默认 `%LOCALAPPDATA%\StataGameBoost`） |
+| `SGB_DATA_DIR` | 覆盖状态/配置/日志目录（默认 `%LOCALAPPDATA%\StrataGameBoost`，首次启动自动迁移旧目录 `StataGameBoost` 的配置） |
 | `SGB_STRATA_DIR` | 覆盖 Strata 实例目录（默认 `%USERPROFILE%\.strata\data\native-instances`） |
 | `SGB_OLLAMA_BASE` | 覆盖 Ollama 地址（默认 `http://127.0.0.1:11434`） |
 | `SGB_EXTRA_STATA_PIDS` / `SGB_EXTRA_APP_PIDS` | 测试用：追加模拟的 Stata / 后台进程 |
 
 ### 说明与边界
 
+- 命名：**Strata** 是本地 AI 引擎、显存占用的大头；**Stata** 是统计软件、内存冻结的对象。本项目原名 StataGameBoost，现更名为 StrataGameBoost，两者都会处理。
 - 本地 AI 的卸载只针对内存中的模型实例，**不会删除模型文件**；请求全部发往 `127.0.0.1` 环回地址，`api_key` 不写入日志和界面。
 - 显存只能通过模型自身的卸载接口释放，挂起进程或回收工作集对显存无效（这是本工具接入 `localai.py` 的原因）。
 - Stata 本身几乎不占显存；显存大头通常来自本地 AI 模型或桌面合成器。
@@ -131,7 +132,7 @@ python src/app.py              # run from source
 
 ```bash
 pyinstaller --noconfirm --clean --onefile --windowed --uac-admin ^
-  --name StataGameBoost --icon assets/app.ico --add-data "assets;assets" ^
+  --name StrataGameBoost --icon assets/app.ico --add-data "assets;assets" ^
   --paths src src/app.py
 ```
 
@@ -166,13 +167,14 @@ tools/         screenshot and click helpers
 
 | Variable | Purpose |
 |---|---|
-| `SGB_DATA_DIR` | Override state/config/log directory (default `%LOCALAPPDATA%\StataGameBoost`) |
+| `SGB_DATA_DIR` | Override state/config/log directory (default `%LOCALAPPDATA%\StrataGameBoost`; on first launch the config from the legacy `StataGameBoost` directory is migrated) |
 | `SGB_STRATA_DIR` | Override Strata instance directory (default `%USERPROFILE%\.strata\data\native-instances`) |
 | `SGB_OLLAMA_BASE` | Override Ollama base URL (default `http://127.0.0.1:11434`) |
 | `SGB_EXTRA_STATA_PIDS` / `SGB_EXTRA_APP_PIDS` | Test-only: append simulated Stata / background processes |
 
 ### Notes & limits
 
+- Naming: **Strata** is the local AI engine and the main VRAM consumer; **Stata** is the statistics software whose processes get frozen. This project was originally StataGameBoost and is now renamed StrataGameBoost; it handles both.
 - Unloading only targets the in-memory model instance; **model files are never deleted**. All requests go to `127.0.0.1` loopback, and the `api_key` is never written to logs or shown in the UI.
 - VRAM can only be freed through the model's own unload endpoint; suspending processes or trimming working sets does not release VRAM (which is why `localai.py` exists).
 - Stata itself uses almost no VRAM; the big VRAM consumers are usually local AI models or the desktop compositor.

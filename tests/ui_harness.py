@@ -382,7 +382,7 @@ def main():
     ctk.set_default_color_theme("blue")
     root = ctk.CTk()
     root.withdraw()
-    application = appmod.StataBoostApp(root)
+    application = appmod.StrataBoostApp(root)
     if DEEP:
         application.deep_var.set(True)
         application._on_deep_toggle()

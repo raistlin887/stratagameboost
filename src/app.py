@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Stata 让路助手 —— 桌面界面、托盘与全局热键。"""
+"""Strata 让路助手 —— 桌面界面、托盘与全局热键。"""
 from __future__ import annotations
 
 import ctypes
@@ -22,7 +22,7 @@ import engine
 import winmem
 from engine import Engine, fmt_duration, fmt_mb, log
 
-APP_TITLE = "Stata 让路助手"
+APP_TITLE = "Strata 让路助手"
 
 # ----------------------------------------------------------------------------
 # 配色
@@ -100,7 +100,7 @@ def no_stata_prompt(pre: dict | None, deep: bool) -> str | None:
     return "当前没有检测到正在运行的 Stata。\n\n仍要清理其他后台程序并进入游戏模式吗？"
 
 
-class StataBoostApp:
+class StrataBoostApp:
     def __init__(self, root: ctk.CTk) -> None:
         self.root = root
         self.engine = Engine()
@@ -917,7 +917,7 @@ class StataBoostApp:
     def _setup_tray(self) -> None:
         try:
             image = rounded_icon(64)
-            self.tray_icon = pystray.Icon("StataGameBoost", image, APP_TITLE, menu=self._tray_menu())
+            self.tray_icon = pystray.Icon("StrataGameBoost", image, APP_TITLE, menu=self._tray_menu())
             threading.Thread(target=self._tray_run, name="tray", daemon=True).start()
             self.tray_ok = True
         except Exception as exc:
@@ -1042,7 +1042,7 @@ def acquire_single_instance() -> bool:
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     k32.CreateMutexW.restype = wintypes.HANDLE
-    _SINGLE_MUTEX = k32.CreateMutexW(None, False, "Local\\StataGameBoost_SingleInstance_v1")
+    _SINGLE_MUTEX = k32.CreateMutexW(None, False, "Local\\StrataGameBoost_SingleInstance_v1")
     err = ctypes.get_last_error()
     if not _SINGLE_MUTEX or err in (183, 5):  # ERROR_ALREADY_EXISTS / ERROR_ACCESS_DENIED
         return False
@@ -1052,13 +1052,13 @@ def acquire_single_instance() -> bool:
 def main() -> None:
     if hasattr(sys, "frozen") and os.name == "nt":
         try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StataGameBoost.Desktop.1")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StrataGameBoost.Desktop.1")
         except Exception:
             pass
     if not acquire_single_instance():
         r = tk.Tk()
         r.withdraw()
-        messagebox.showinfo(APP_TITLE, "Stata 让路助手已经在运行。\n\n请在桌面右下角的系统托盘（可能藏在 ^ 里）找到它。")
+        messagebox.showinfo(APP_TITLE, "Strata 让路助手已经在运行。\n\n请在桌面右下角的系统托盘（可能藏在 ^ 里）找到它。")
         try:
             r.destroy()
         except Exception:
@@ -1070,7 +1070,7 @@ def main() -> None:
     root = ctk.CTk()
     root.withdraw()
     try:
-        app = StataBoostApp(root)
+        app = StrataBoostApp(root)
         log(f"app ready admin={winmem.is_admin()} frozen={bool(getattr(sys, 'frozen', False))} deep={bool(app.deep_var.get())}")
         root.after(60, app.show_window)
         root.mainloop()
