@@ -651,6 +651,43 @@ def _local_ai_report(ai_plan: Optional[dict]) -> Optional[dict]:
     }
 
 
+def strata_ai_summary(pre: Optional[dict]) -> dict:
+    """根据 precheck() 结果概括本地 AI 的运行情况，供界面如实显示“Strata 在运行”。
+
+    只看 Strata 接口探测（local_ai.big）和本地 AI 进程（ai_procs）：
+    - strata_running: 有 Strata 实例或 Strata 相关进程（哪怕模型尚未加载）
+    - strata_loaded: Strata 大模型已加载
+    - ollama_running: Ollama 服务/小模型在运行
+    - other_ai_count: 其他本地 AI 进程数（LM Studio / llama-server 等）
+    - any_ai_running: 有任意本地 AI 在运行
+    """
+    pre = pre or {}
+    lai = pre.get("local_ai") or {}
+    big = lai.get("big") or []
+    small = lai.get("small_loaded") or []
+    procs = pre.get("ai_procs") or []
+    strata_procs = [p for p in procs if p.get("kind") == "strata"]
+    ollama_procs = [p for p in procs if p.get("kind") == "ollama"]
+    other_procs = [p for p in procs if p.get("kind") == "other"]
+    strata_loaded = any(bool(i.get("loaded")) for i in big)
+    strata_running = bool(big) or bool(strata_procs)
+    ollama_running = bool(small) or bool(ollama_procs)
+    model = ""
+    for i in big:
+        if i.get("model"):
+            model = str(i.get("model"))
+            break
+    return {
+        "strata_running": strata_running,
+        "strata_loaded": strata_loaded,
+        "strata_proc_count": len(strata_procs),
+        "ollama_running": ollama_running,
+        "other_ai_count": len(other_procs),
+        "any_ai_running": strata_running or ollama_running or bool(other_procs),
+        "model": model,
+    }
+
+
 # --------------------------------------------------------------------------
 # 引擎
 # --------------------------------------------------------------------------

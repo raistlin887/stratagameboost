@@ -32,8 +32,9 @@
 | AI 让路模式，检测到本地 AI 模型或进程 | 不弹确认框，直接暂卸模型、挂起并回收其他本地 AI 进程；全程不碰 Stata 与其他软件 |
 | AI 让路模式，什么都没检测到 | 弹窗说明本次不会释放显存，确认后才进入 |
 | 标准 / 深度模式，检测到 Stata 在运行 | 冻结 Stata 与带窗口的后台程序，回收内存（深度模式另暂卸本地 AI） |
-| 标准 / 深度模式，未运行 Stata，但本地 AI 正占着显存 | 弹窗说明本次不会暂卸它（本次不会释放显存），提示把档位切到“AI 让路” |
+| 标准 / 深度模式，未运行 Stata，但本地 AI 正占着显存 | 弹窗说明本次不会暂卸它（本次不会释放显存），提示把档位切到“AI 让路”；标题显示“当前为标准模式”，不再误写“未检测到 Stata” |
 | 深度模式，未运行 Stata 但本地 AI 在运行 | 不弹确认框，直接暂卸模型释放显存并回收后台 |
+| 待机卡片（含“已恢复原状”） | 实时显示 `当前 Strata 本地 AI：正在运行（模型已加载）` / `Stata 与 Strata 本地 AI 均在运行` / `当前 Stata / 本地 AI：未运行`，不再在 Strata 开着时显示“未运行” |
 | 模型正忙（正在生成） | 暂卸/重载遇服务端排队时每 3 秒自动重试（暂卸最多等 45 秒、重载最多等 90 秒），超时则跳过并在界面如实提示 |
 
 ### 运行环境
@@ -130,9 +131,10 @@ tools/         截图与点击辅助脚本
 | AI-pass mode, local AI model or processes found | No confirmation; unloads models and suspends + trims other local AI processes; never touches Stata or other apps |
 | AI-pass mode, nothing found | Dialog explains VRAM will not be freed; proceeds only after confirmation |
 | Standard/Deep mode, Stata is running | Freezes Stata and windowed background apps, trims memory (Deep also unloads local AI) |
-| Standard/Deep mode, no Stata but local AI holds VRAM | Dialog explains the model is not unloaded this time (no VRAM freed) and suggests switching to "AI-pass" |
+| Standard/Deep mode, no Stata but local AI holds VRAM | Dialog explains the model is not unloaded this time (no VRAM freed) and suggests switching to "AI-pass"; title says "标准模式" instead of "未检测到 Stata" |
 | Deep mode, no Stata but local AI is running | No confirmation; unloads the model, frees VRAM, trims background |
-| Model is busy (generating) | Unload retries 3 times, skips and reports honestly if still busy; reload waits and retries while the server is busy |
+| Idle card (incl. "restored") | Live status such as `当前 Strata 本地 AI：正在运行（模型已加载）` / `Stata 与 Strata 本地 AI 均在运行` / `当前 Stata / 本地 AI：未运行` — no longer reports "未运行" while Strata is open |
+| Model is busy (generating) | Retries every 3 s while the server is busy (unload up to 45 s, reload up to 90 s); skips and reports honestly if still busy |
 
 ### Requirements
 

@@ -382,6 +382,10 @@ def step5_restored(t0):
             fail("restore report missing ai_resumed for AI dummy: " + json.dumps({k: lr.get(k) for k in ("ai_resumed", "resumed_count")}))
         if "本地 AI 进程已恢复运行" not in application.idle_desc1.cget("text"):
             fail("AI restored desc1 wrong: " + application.idle_desc1.cget("text"))
+    if (DEEP or NO_STATA) and not AI_ONLY:
+        d2 = application.idle_desc2.cget("text")
+        if "未运行" in d2 or "Strata 本地 AI" not in d2:
+            fail("restored idle desc2 should show local AI running, got: " + d2)
     root.after(400, lambda: step6_shot(t0))
 
 

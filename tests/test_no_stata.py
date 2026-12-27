@@ -45,9 +45,13 @@ assert f(pre(stata=True, big_loaded=True), deep=False) is None
 assert f(pre(stata=True, big_loaded=True), deep=True) is None
 # 无 Stata + 深度模式 + 本地 AI 占用：不弹窗，直接开始
 assert f(pre(big_loaded=True), deep=True) is None
-# 无 Stata + 未开深度：要确认，并说明本次不会释放显存
+# 无 Stata + 未开深度：要确认，并说明本次不会暂卸；不能再说“没有检测到正在运行的 Stata”
 m = f(pre(big_loaded=True), deep=False)
 assert m and "不会暂卸" in m and "AI 让路" in m and "显存" in m, m
+assert "检测到 Strata 本地 AI 正在运行" in m and "没有检测到正在运行的 Stata" not in m, m
+# 无 Stata + 标准 + 只有本地 AI 进程（模型未加载）：确认文案提到本地 AI 正在运行
+m = f(pre(ai_procs=[{"pid": 9, "display": "LM Studio", "kind": "other"}]), deep=False)
+assert m and "本地 AI 正在运行" in m and "模型尚未加载" in m, m
 # 无 Stata + 深度模式但本地 AI 未加载：要确认
 m = f(pre(big_loaded=False), deep=True)
 assert m and "本地 AI 模型也没有占用显存" in m and "深度模式" in m, m
@@ -58,6 +62,33 @@ assert m and "仍要清理其他后台程序并进入标准模式吗" in m, m
 assert f(None, deep=False) is not None
 assert f({"stata": []}, deep=True) is not None
 print("NO-STATA PROMPT TESTS PASSED")
+
+# ---- 确认框标题：本地 AI 在跑时不再误写“未检测到 Stata” ----
+T = appmod.no_stata_prompt_title
+assert T(pre(big_loaded=True), mode=engine.MODE_STANDARD) == "当前为标准模式"
+assert T(pre(big_loaded=True), mode=engine.MODE_DEEP) == "确认"
+assert T(pre(big_loaded=False), mode=engine.MODE_DEEP) == "本地 AI 模型未加载"
+assert T(pre(), mode=engine.MODE_DEEP) == "未检测到 Stata"
+assert T(pre(ai_procs=[{"pid": 9, "kind": "strata"}]), mode=engine.MODE_STANDARD) == "当前为标准模式"
+assert T(pre(), mode=engine.MODE_STANDARD) == "未检测到 Stata"
+assert T(pre(stata=True), mode=engine.MODE_STANDARD) == "确认"
+assert T(pre(big_loaded=False), mode=engine.MODE_AI) == "未检测到本地 AI"
+assert T(None, mode=engine.MODE_STANDARD) == "未检测到 Stata"
+print("PROMPT TITLE TESTS PASSED")
+
+# ---- 本地 AI 运行状态摘要 ----
+S = engine.strata_ai_summary
+s = S(pre(big_loaded=True))
+assert s["strata_running"] and s["strata_loaded"] and s["any_ai_running"] and s["model"] == "qwen4-35b-a3b-compact", s
+s = S(pre(ai_procs=[{"pid": 1, "kind": "strata"}]))
+assert s["strata_running"] and not s["strata_loaded"] and s["any_ai_running"], s
+s = S(pre(small=["qwen3.5:4b"]))
+assert s["ollama_running"] and not s["strata_running"] and s["any_ai_running"], s
+s = S(pre(ai_procs=[{"pid": 2, "kind": "other"}]))
+assert s["other_ai_count"] == 1 and s["any_ai_running"] and not s["strata_running"], s
+s = S(None)
+assert not s["any_ai_running"] and not s["strata_running"] and not s["strata_loaded"], s
+print("AI SUMMARY TESTS PASSED")
 
 # ---- AI 让路模式：不关心 Stata，只关心本地 AI ----
 MODE_AI = engine.MODE_AI

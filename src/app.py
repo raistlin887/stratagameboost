@@ -111,18 +111,40 @@ def no_stata_prompt(pre: dict | None, deep: bool | None = None, mode: str | None
         return None
     if deep and ai_loaded:
         return None
+    ai = engine.strata_ai_summary(pre)
     if ai_loaded:
         return (
-            "当前没有检测到正在运行的 Stata。\n\n"
-            "本地 AI 模型正在占用约 6GB 显存，但当前不是 AI 让路/深度模式，本次不会暂卸它。\n\n"
+            "检测到 Strata 本地 AI 正在运行（模型已加载，占用约 6GB 显存），"
+            "当前没有检测到 Stata 统计软件。\n\n"
+            "当前是标准模式：只回收内存，不会暂卸本地 AI 模型。\n\n"
             "仍要清理其他后台程序的内存吗？（想释放显存请把下方切换到“AI 让路”）"
         )
     if deep:
         return (
-            "当前没有检测到正在运行的 Stata，本地 AI 模型也没有占用显存。\n\n"
+            "当前没有检测到 Stata 统计软件，本地 AI 模型也没有占用显存。\n\n"
             "仍要回收其他后台程序内存并进入深度模式吗？"
         )
-    return "当前没有检测到正在运行的 Stata。\n\n仍要清理其他后台程序并进入标准模式吗？"
+    if ai["any_ai_running"]:
+        return (
+            "当前没有检测到 Stata 统计软件；检测到本地 AI 正在运行（模型尚未加载）。\n\n"
+            "仍要清理其他后台程序并进入标准模式吗？"
+        )
+    return "当前没有检测到 Stata 统计软件。\n\n仍要清理其他后台程序并进入标准模式吗？"
+
+
+def no_stata_prompt_title(pre: dict | None, mode: str | None = None) -> str:
+    """配合 no_stata_prompt 的确认框标题：本地 AI 在运行时不再误写“未检测到 Stata”。"""
+    pre = pre or {}
+    if mode == engine.MODE_AI:
+        return "未检测到本地 AI"
+    if pre.get("stata"):
+        return "确认"
+    ai = engine.strata_ai_summary(pre)
+    if ai["any_ai_running"]:
+        if (mode or engine.MODE_STANDARD) == engine.MODE_STANDARD:
+            return "当前为标准模式"
+        return "确认" if ai["strata_loaded"] else "本地 AI 模型未加载"
+    return "未检测到 Stata"
 
 
 class StrataBoostApp:
@@ -411,7 +433,7 @@ class StrataBoostApp:
             )
         else:
             self.opt_hint.configure(
-                text="只冻结 Stata 并回收内存；不暂卸本地 AI，也不冻结浏览器等后台。"
+                text="只冻结 Stata 统计软件并回收内存；不暂卸本地 AI 模型，也不冻结浏览器等后台。"
             )
 
     def _show_hero_body(self, active: bool) -> None:
@@ -469,11 +491,19 @@ class StrataBoostApp:
             else:
                 self.idle_desc1.configure(text=f"持续 {fmt_duration(dur)}")
             stata_infos = (self.pre or {}).get("stata") or []
+            ai_now = engine.strata_ai_summary(self.pre)
             if stata_infos:
                 ws = sum(float(s.get("ws_mb", 0) or 0) for s in stata_infos)
-                desc2 = f"当前 Stata：正在运行（约 {fmt_mb(ws)}）"
+                if ai_now["strata_running"]:
+                    desc2 = f"Stata 运行中（约 {fmt_mb(ws)}）· Strata 本地 AI 运行中"
+                else:
+                    desc2 = f"当前 Stata：正在运行（约 {fmt_mb(ws)}）"
+            elif ai_now["strata_running"]:
+                desc2 = "当前 Strata 本地 AI：正在运行" + ("（模型已加载）" if ai_now["strata_loaded"] else "")
+            elif ai_now["any_ai_running"]:
+                desc2 = "当前 Ollama 等本地 AI：正在运行"
             else:
-                desc2 = "当前 Stata：未运行"
+                desc2 = "当前 Stata / 本地 AI：未运行"
             self.idle_desc2.configure(text=desc2, text_color=C_MUTED)
             ai_reload = (self.last_restore or {}).get("ai_reload")
             if ai_reload:
@@ -484,7 +514,7 @@ class StrataBoostApp:
                     hint = "本地 AI 模型未能自动重载，请打开 Strata 手动加载一次；其他程序与内存不受影响。"
                     self.idle_hint.configure(text=hint, text_color=C_AMBER)
             else:
-                self.idle_hint.configure(text="内存不会瞬间全部搬回，Stata 用到哪部分就会自动加载哪部分，属于正常现象。", text_color=C_DIM)
+                self.idle_hint.configure(text="内存不会瞬间全部搬回，程序用到哪部分就会自动加载哪部分，属于正常现象。", text_color=C_DIM)
             return
 
         if self.recovered_notice and not self.active:
@@ -565,13 +595,21 @@ class StrataBoostApp:
                 self.idle_title.configure(text="可暂卸本地 AI · 腾出约 6GB 显存")
                 desc1 = "点按钮将暂卸本地 AI 模型释放显存，并冻结后台程序。"
             else:
-                self.idle_kicker.configure(text="深度模式未开启", text_color=C_AMBER)
-                self.idle_title.configure(text="本地 AI 正占用约 6GB 显存")
-                desc1 = "切换到“AI 让路”或“深度”，再点按钮即可暂卸模型释放显存。"
+                self.idle_kicker.configure(text="标准模式 · 本地 AI 运行中", text_color=C_ACCENT)
+                self.idle_title.configure(text="Strata 本地 AI 正占用约 6GB 显存")
+                desc1 = "切到“AI 让路”再点按钮即可暂卸模型、释放显存；标准模式只回收内存。"
         else:
+            ai_now = engine.strata_ai_summary(pre)
             self.idle_kicker.configure(text="准备就绪", text_color=C_ACCENT)
-            self.idle_title.configure(text="未检测到 Stata")
-            desc1 = "启动 Stata 后再点，会一起冻结；现在仍可清理其他后台程序。"
+            if ai_now["strata_running"]:
+                self.idle_title.configure(text="Strata 本地 AI 已启动 · 模型未加载")
+                desc1 = "点按钮可回收内存；要释放显存请等模型加载后切到“AI 让路”。"
+            elif ai_now["any_ai_running"]:
+                self.idle_title.configure(text="检测到本地 AI 进程 · 模型未加载")
+                desc1 = "点按钮可回收内存；要释放显存请等模型加载后切到“AI 让路”。"
+            else:
+                self.idle_title.configure(text="未检测到 Stata")
+                desc1 = "启动 Stata 后再点，会一起冻结；现在仍可清理其他后台程序。"
 
         trim_total = sum(float(t.get("ws_mb", 0) or 0) for t in trims)
         if trims:
@@ -593,7 +631,7 @@ class StrataBoostApp:
             else:
                 hint = "深度模式已开启：将冻结带窗口的后台程序并回收全部内存；本地 AI 模型当前未加载，无需暂卸。"
         else:
-            hint = "标准模式：只冻结 Stata 并回收内存；想释放本地 AI 的 6GB 显存，请把上方切换到“AI 让路”。"
+            hint = "标准模式：只冻结 Stata 统计软件并回收内存；想释放本地 AI 的 6GB 显存，请把上方切换到“AI 让路”。"
         self.idle_hint.configure(text=hint, text_color=C_DIM)
         self.apps_preview.configure(text=preview)
 
@@ -700,7 +738,7 @@ class StrataBoostApp:
                     else:
                         desc1 = "未发现 Stata；已暂卸本地 AI 模型"
                 else:
-                    desc1 = "Stata 未运行，本次只处理了其他后台程序"
+                    desc1 = "Stata 统计软件未运行，本次只处理了其他后台程序"
             self.act_desc1.configure(text=desc1)
 
             oc = int(r.get("others_count", 0) or 0)
@@ -1004,7 +1042,7 @@ class StrataBoostApp:
             if self.root.state() != "normal":
                 self.show_window()
                 self.root.update_idletasks()
-            title = "未检测到本地 AI" if mode == engine.MODE_AI else "未检测到 Stata"
+            title = no_stata_prompt_title(pre, mode)
             ok = messagebox.askyesno(title, body, parent=self.root)
             if not ok:
                 return
