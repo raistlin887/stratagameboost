@@ -217,29 +217,38 @@ def _wait_loaded(host: str, port: int, key: str, want: bool, timeout: float) -> 
     return False
 
 
-def _unload_one(inst: dict) -> tuple[bool, str | None]:
-    """让一个 Strata 实例卸载模型；返回 (ok, error)。正忙时最多重试 3 次。"""
+BUSY_WAIT_UNLOAD = float(os.environ.get("SGB_BUSY_WAIT_UNLOAD", "45.0"))
+BUSY_WAIT_RELOAD = float(os.environ.get("SGB_BUSY_WAIT_RELOAD", "90.0"))
+
+
+def _unload_one(inst: dict, busy_wait: float | None = None) -> tuple[bool, str | None]:
+    """让一个 Strata 实例卸载模型；返回 (ok, error)。正忙时每 3 秒重试，最多等 busy_wait 秒。"""
     url = f"http://{inst['host']}:{inst['port']}/v1/unload"
-    for _ in range(3):
+    busy_wait = BUSY_WAIT_UNLOAD if busy_wait is None else busy_wait
+    deadline = time.time() + busy_wait
+    while True:
+        busy = False
         try:
             code, body = _request(url, method="POST", body={}, headers=_auth(inst["api_key"]), timeout=60.0)
             status = str(body.get("status") or "") if isinstance(body, dict) else ""
-            if code == 200 and (body.get("loaded") is False or status in ("unloaded", "unloading", "ok")):
+            if code == 200 and (body.get("loaded") is False or status in ("unloaded", "unloading", "ok", "not loaded")):
                 _wait_loaded(inst["host"], inst["port"], inst["api_key"], want=False, timeout=15.0)
                 return True, None
-            if status == "busy" or code == 409:
-                time.sleep(1.5)
-                continue
-            return False, (status or f"HTTP {code}")[:120]
+            if status == "busy" or code == 409 or _is_busy_error(status):
+                busy = True
+            else:
+                return False, (status or f"HTTP {code}")[:120]
         except urllib.error.HTTPError as exc:
             detail = _http_error_detail(exc)
-            if exc.code == 409 or "busy" in detail.lower():
-                time.sleep(1.5)
-                continue
-            return False, detail
+            if exc.code == 409 or _is_busy_error(detail):
+                busy = True
+            else:
+                return False, detail
         except Exception as exc:
             return False, str(exc)[:120]
-    return False, "busy"
+        if not busy or time.time() >= deadline:
+            return False, "busy"
+        time.sleep(3.0)
 
 
 def _load_one(inst: dict, timeout: float) -> tuple[bool, str | None]:
@@ -301,8 +310,9 @@ def _is_busy_error(err: str | None) -> bool:
     return any(k in text for k in ("running or queued", "busy", "queued", "loading", "in progress"))
 
 
-def _load_with_retry(inst: dict, timeout: float, busy_wait: float = 45.0) -> tuple[bool, str | None]:
+def _load_with_retry(inst: dict, timeout: float, busy_wait: float | None = None) -> tuple[bool, str | None]:
     """加载模型：普通失败重试 1 次；服务端正忙时每 3 秒重试，最多等 busy_wait 秒。"""
+    busy_wait = BUSY_WAIT_RELOAD if busy_wait is None else busy_wait
     ok, err = _load_one(inst, timeout)
     plain_retried = 0
     busy_deadline = time.time() + busy_wait

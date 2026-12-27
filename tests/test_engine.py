@@ -28,6 +28,7 @@ os.environ["SGB_OLLAMA_BASE"] = "http://127.0.0.1:9"
 import psutil
 import winmem
 import engine
+import localai
 
 PY = sys.executable
 CREATE_NO_WINDOW = 0x08000000
@@ -245,17 +246,22 @@ def run_local_ai_tests():
 
         # 5) 一直忙：如实报告 busy，不阻塞开始，恢复时也不乱重载
         fake.state["loaded"] = True
-        fake.state["busy_unload"] = 9
+        fake.state["busy_unload"] = 999
         loads_before = fake.state["load_calls"]
-        eng = engine.Engine()
-        rep = eng.start(deep_pause=True)
-        lai = rep.get("local_ai") or {}
-        assert lai.get("big") and lai["big"][0]["ok"] is False and lai["big"][0].get("error") == "busy", f"busy not reported: {lai}"
-        r = eng.restore()
-        rel = r.get("ai_reload") or {}
-        assert rel.get("big") == [], f"busy big model should not be reloaded on restore: {rel}"
-        assert fake.state["load_calls"] == loads_before, "unexpected /v1/load call for busy model"
-        eng = None
+        old_wait = localai.BUSY_WAIT_UNLOAD
+        localai.BUSY_WAIT_UNLOAD = 0.15  # 测试里缩短等待窗口，避免拖慢用例
+        try:
+            eng = engine.Engine()
+            rep = eng.start(deep_pause=True)
+            lai = rep.get("local_ai") or {}
+            assert lai.get("big") and lai["big"][0]["ok"] is False and lai["big"][0].get("error") == "busy", f"busy not reported: {lai}"
+            r = eng.restore()
+            rel = r.get("ai_reload") or {}
+            assert rel.get("big") == [], f"busy big model should not be reloaded on restore: {rel}"
+            assert fake.state["load_calls"] == loads_before, "unexpected /v1/load call for busy model"
+            eng = None
+        finally:
+            localai.BUSY_WAIT_UNLOAD = old_wait
         fake.state["busy_unload"] = 0
         fake.state["loaded"] = True
         print("persistent busy reported OK")

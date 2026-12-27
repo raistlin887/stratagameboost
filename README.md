@@ -18,7 +18,7 @@
 | **AI 让路** | 通过 API 暂卸 Strata / Ollama 模型（显存 + 内存），并挂起、回收其他本地 AI 进程（LM Studio、llama-server、KoboldCpp、vLLM、ComfyUI 等） | **不冻结 Stata、浏览器、微信等任何其他软件**，不做系统级回收 | 一边让出显存/内存给游戏或别的任务，一边继续工作 |
 | **深度** | 冻结 Stata 与带窗口后台 + 暂卸本地 AI 模型 + 回收全部工作集 + 系统级回收（管理员） | — | 打游戏前最大化释放内存与显存 |
 
-- **一键恢复**：程序回到原来的窗口位置；AI 让路/深度模式会先恢复被挂起的本地 AI 进程，再自动 `/v1/load` 重载模型（约 40 秒；若服务端正忙会自动重试，最多等 45 秒）。
+- **一键恢复**：程序回到原来的窗口位置；AI 让路/深度模式会先恢复被挂起的本地 AI 进程，再自动 `/v1/load` 重载模型（约 40 秒；若服务端正忙会自动重试，最多等 90 秒）。
 - **AI 让路实测数据**（Strata 本地 AI 运行中）：显存 7.6 GB → 1.5 GB（释放约 5.9 GB），系统可用内存 +7.4 GB；`stata_count=0 / others_count=0`，未冻结、未最小化任何 Stata、Chrome 等普通程序。
 - **深度实测数据**：显存 7.5 GB → 1.2 GB（释放约 6.2 GB），内存占用 22.4 GB → 8.5 GB；管理员路径可压到 4.8 GB。
 - **托盘常驻 + 全局热键**：`Ctrl+Alt+G` 随时让路/恢复；窗口操作后自动收进托盘；托盘菜单与提示文字随当前档位变化。
@@ -34,7 +34,7 @@
 | 标准 / 深度模式，检测到 Stata 在运行 | 冻结 Stata 与带窗口的后台程序，回收内存（深度模式另暂卸本地 AI） |
 | 标准 / 深度模式，未运行 Stata，但本地 AI 正占着显存 | 弹窗说明本次不会暂卸它（本次不会释放显存），提示把档位切到“AI 让路” |
 | 深度模式，未运行 Stata 但本地 AI 在运行 | 不弹确认框，直接暂卸模型释放显存并回收后台 |
-| 模型正忙（正在生成） | 暂卸自动重试 3 次，仍忙则本次跳过并在界面如实提示；恢复遇服务端排队时自动等待重试 |
+| 模型正忙（正在生成） | 暂卸/重载遇服务端排队时每 3 秒自动重试（暂卸最多等 45 秒、重载最多等 90 秒），超时则跳过并在界面如实提示 |
 
 ### 运行环境
 
@@ -116,7 +116,7 @@ tools/         截图与点击辅助脚本
 | **AI-pass** | Unloads Strata / Ollama models through their APIs (VRAM + RAM), and suspends + trims other local AI processes (LM Studio, llama-server, KoboldCpp, vLLM, ComfyUI, ...) | **Never freezes Stata, browsers, WeChat, or any other app**; no system-level reclaim | Free VRAM/RAM for a game or another task while you keep working |
 | **Deep** | Freezes Stata + windowed background apps, unloads local AI models, trims all working sets, runs system-level reclaim (admin) | — | Maximum RAM + VRAM freed before gaming |
 
-- **One-click restore**: windows return to their original positions; in AI-pass/Deep mode suspended local AI processes are resumed first, then the model is reloaded via `/v1/load` (~40 s; auto-retries while the server is busy, up to 45 s).
+- **One-click restore**: windows return to their original positions; in AI-pass/Deep mode suspended local AI processes are resumed first, then the model is reloaded via `/v1/load` (~40 s; auto-retries while the server is busy, up to 90 s).
 - **AI-pass measured** (Strata running): VRAM 7.6 GB → 1.5 GB (~5.9 GB freed), available RAM +7.4 GB; `stata_count=0 / others_count=0` — no Stata, Chrome or other normal app was frozen or minimized.
 - **Deep measured**: VRAM 7.5 GB → 1.2 GB (~6.2 GB freed), RAM in use 22.4 GB → 8.5 GB; the admin path brings it down to 4.8 GB.
 - **Tray resident + global hotkey**: `Ctrl+Alt+G` toggles yield/restore anywhere; the window hides to tray after actions; tray menu and texts follow the selected mode.
