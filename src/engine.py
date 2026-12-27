@@ -35,7 +35,14 @@ STATE_FILE = DATA_DIR / "state.json"
 CONFIG_FILE = DATA_DIR / "config.json"
 LOG_FILE = DATA_DIR / "app.log"
 
+# 三种工作模式
+MODE_STANDARD = "standard"   # 标准：冻结 Stata、回收内存（不暂卸本地 AI，不冻结后台窗口）
+MODE_AI = "ai_only"          # AI 让路：只暂卸本地 AI 模型并挂起其他本地 AI 进程，不冻结其他软件
+MODE_DEEP = "deep"           # 深度：AI 让路 + 冻结后台窗口 + 系统级回收（打游戏用）
+MODE_VALUES = (MODE_STANDARD, MODE_AI, MODE_DEEP)
+
 DEFAULT_CONFIG = {
+    "mode": MODE_STANDARD,
     "deep_pause": False,
 }
 
@@ -121,12 +128,45 @@ DISPLAY_NAMES = {
     "afterfx": "After Effects", "blender": "Blender", "figma": "Figma",
     "cursor": "Cursor", "windsurf": "Windsurf", "trae": "Trae",
     "strata": "Strata 本地AI", "strata-desktop": "Strata 控制端",
+    "ollama": "Ollama", "ollama app": "Ollama", "ollama_llama_server": "Ollama",
+    "lm studio": "LM Studio", "lmstudio": "LM Studio", "lms": "LM Studio", "llmster": "LM Studio",
+    "llama-server": "llama.cpp", "llama-cli": "llama.cpp", "llama-simple": "llama.cpp",
+    "llamafile": "llamafile", "koboldcpp": "KoboldCpp", "gpt4all": "GPT4All", "jan": "Jan",
+    "vllm": "vLLM", "sglang": "SGLang", "text-generation-launcher": "TGI",
+    "text-generation-server": "TGI", "tabbyapi": "TabbyAPI",
     "workbuddy": "WorkBuddy", "workbuddy-app": "WorkBuddy",
     "explorer": "资源管理器", "msedge": "Edge", "msedgewebview2": "Edge 网页组件",
     "svchost": "系统服务", "node": "Node.js", "powershell": "PowerShell", "python": "Python",
     "wetype_server": "微信输入法", "searchhost": "Windows 搜索",
     "startmenuexperiencehost": "开始菜单", "textinputhost": "输入法宿主",
 }
+
+# --------------------------------------------------------------------------
+# 本地大模型 / 生成式 AI 软件进程识别（AI 让路模式只动这些进程）
+# --------------------------------------------------------------------------
+# 分类：strata（Strata 引擎/控制端）、ollama（Ollama）—— 模型通过各自 API 卸载，进程不挂起；
+#       other（LM Studio / llama.cpp / vLLM / ComfyUI 等）—— 挂起进程并回收工作集，恢复时恢复运行。
+AI_PROC_KINDS = {
+    "strata": "strata", "strata-server": "strata", "strata-engine": "strata", "strata-desktop": "strata",
+    "ollama": "ollama", "ollama app": "ollama", "ollama_llama_server": "ollama",
+    "lm studio": "other", "lmstudio": "other", "lms": "other", "llmster": "other",
+    "llama-server": "other", "llama-cli": "other", "llama-simple": "other", "llamafile": "other",
+    "koboldcpp": "other", "koboldcpp-nocuda": "other", "koboldcpp-cuda": "other",
+    "gpt4all": "other", "jan": "other", "vllm": "other", "sglang": "other",
+    "text-generation-launcher": "other", "text-generation-server": "other", "tabbyapi": "other",
+}
+AI_PROC_PREFIXES = ("koboldcpp", "llama-server", "llama-cli", "lmstudio", "lm studio", "strata-")
+# 按可执行文件路径识别（覆盖名字不在上表里的进程，如 python 跑的 vLLM / ComfyUI）
+AI_EXE_PATH_PARTS = (
+    "\\lm studio\\", "\\lmstudio\\", "\\ollama\\", "\\koboldcpp", "\\gpt4all\\",
+    "\\jan\\", "\\text-generation-webui", "\\tabbyapi", "\\comfyui\\", "\\stable-diffusion-webui",
+)
+# 按命令行识别（仅限解释器类进程，避免误伤普通程序的参数）
+AI_CMDLINE_STEMS = {"python", "pythonw", "python3", "py", "uv", "uvicorn", "node", "cmd", "bash", "sh"}
+AI_CMDLINE_HINTS = (
+    "vllm", "sglang", "text_generation_server", "text-generation-server",
+    "llama_cpp.server", "llama-server", "koboldcpp", "tabbyapi", "comfyui", "llamafile",
+)
 
 
 # --------------------------------------------------------------------------
@@ -166,15 +206,23 @@ def load_config() -> dict:
         if CONFIG_FILE.exists():
             raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                if isinstance(raw.get("deep_pause"), bool):
-                    cfg["deep_pause"] = raw["deep_pause"]
+                mode = raw.get("mode")
+                if mode in MODE_VALUES:
+                    cfg["mode"] = mode
+                elif isinstance(raw.get("deep_pause"), bool):
+                    # 兼容旧配置：只有 deep_pause 开关的版本
+                    cfg["mode"] = MODE_DEEP if raw["deep_pause"] else MODE_STANDARD
+                cfg["deep_pause"] = cfg["mode"] == MODE_DEEP
     except Exception as exc:
         log(f"load config failed: {exc}")
     return cfg
 
 
 def save_config(cfg: dict) -> None:
-    clean = {"deep_pause": bool(cfg.get("deep_pause", False))}
+    mode = cfg.get("mode")
+    if mode not in MODE_VALUES:
+        mode = MODE_DEEP if cfg.get("deep_pause") else MODE_STANDARD
+    clean = {"mode": mode, "deep_pause": mode == MODE_DEEP}
     _atomic_write_json(CONFIG_FILE, clean)
 
 
@@ -472,6 +520,137 @@ def list_trim_candidates(limit: int = 6) -> list[dict]:
     return rows[: max(1, int(limit))]
 
 
+def ai_proc_kind(name: str, exe: str = "", cmdline: str = "") -> Optional[str]:
+    """按进程名 / 可执行文件路径 / 命令行判断是否本地大模型软件，返回 strata / ollama / other。"""
+    stem = _stem(name)
+    if stem in AI_PROC_KINDS:
+        return AI_PROC_KINDS[stem]
+    if stem.startswith(AI_PROC_PREFIXES):
+        return "other"
+    exe_low = (exe or "").lower()
+    if "\\strata\\" in exe_low:
+        return "strata"
+    if exe_low and any(part in exe_low for part in AI_EXE_PATH_PARTS):
+        return "other"
+    cmd_low = (cmdline or "").lower()
+    if stem in AI_CMDLINE_STEMS and cmd_low and any(h in cmd_low for h in AI_CMDLINE_HINTS):
+        if "\\strata\\" in cmd_low or "\\programs\\strata" in cmd_low:
+            return "strata"
+        return "other"
+    return None
+
+
+def discover_local_ai_processes() -> list[dict]:
+    """发现正在运行的本地大模型 / 生成式 AI 软件进程。
+
+    strata / ollama：模型由本助手调用其自身 API 卸载，进程不挂起（保持可恢复）；
+    other：其他本地大模型软件（LM Studio、llama.cpp、vLLM、ComfyUI 等），
+           AI 让路模式下回收工作集并挂起进程，恢复时恢复运行。
+
+    测试隔离：设置 SGB_AI_PIDS（逗号分隔 PID）时只把这些进程当作 other 本地 AI 进程，
+    避免自动化测试触碰本机真实的 Strata / Ollama。
+    """
+    skip = _self_and_ancestors()
+    override = os.environ.get("SGB_AI_PIDS")
+    out: list[dict] = []
+    if override is not None:
+        for part in override.replace(";", ",").split(","):
+            part = part.strip()
+            if not part.isdigit():
+                continue
+            pid = int(part)
+            if pid in skip:
+                continue
+            try:
+                p = psutil.Process(pid)
+                name = p.name() or ""
+                ct = p.create_time()
+                ws = p.memory_info().rss / (1024 * 1024)
+                try:
+                    exe = p.exe() or ""
+                except Exception:
+                    exe = ""
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, ValueError):
+                continue
+            out.append(
+                {
+                    "pid": pid,
+                    "name": name,
+                    "display": display_name(name, ""),
+                    "exe": exe,
+                    "create_time": ct,
+                    "ws_mb": round(ws, 1),
+                    "kind": "other",
+                    "suspend": True,
+                }
+            )
+        out.sort(key=lambda a: a["ws_mb"], reverse=True)
+        return out
+
+    for p in psutil.process_iter(["pid", "name"]):
+        try:
+            pid = int(p.info["pid"])
+            name = p.info.get("name") or ""
+            if pid <= 4 or pid in skip or not name:
+                continue
+            try:
+                exe = p.exe() or ""
+            except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess):
+                exe = ""
+            stem = _stem(name)
+            cmdline = ""
+            if stem in AI_CMDLINE_STEMS and stem not in AI_PROC_KINDS and not stem.startswith(AI_PROC_PREFIXES):
+                try:
+                    cmdline = " ".join(p.cmdline() or [])
+                except Exception:
+                    cmdline = ""
+            kind = ai_proc_kind(name, exe, cmdline)
+            if kind is None:
+                continue
+            try:
+                ct = p.create_time()
+                ws = p.memory_info().rss / (1024 * 1024)
+            except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess):
+                continue
+            display = display_name(name, "")
+            if kind == "strata" and stem in ("python", "pythonw", "python3", "node"):
+                display = "Strata 控制端"
+            out.append(
+                {
+                    "pid": pid,
+                    "name": name,
+                    "display": display,
+                    "exe": exe,
+                    "create_time": ct,
+                    "ws_mb": round(ws, 1),
+                    "kind": kind,
+                    "suspend": kind == "other",
+                }
+            )
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    out.sort(key=lambda a: a["ws_mb"], reverse=True)
+    return out
+
+
+def _local_ai_report(ai_plan: Optional[dict]) -> Optional[dict]:
+    """把会话里的 local_ai 计划整理成给界面/日志用的报告（不含 api_key）。"""
+    if not ai_plan:
+        return None
+    return {
+        "planned": bool(ai_plan.get("planned")),
+        "big": [
+            {"port": e.get("port"), "model": e.get("model"), "ok": bool(e.get("ok")), "error": e.get("error")}
+            for e in (ai_plan.get("big") or [])
+        ],
+        "small": [
+            {"model": e.get("model"), "ok": bool(e.get("ok")), "error": e.get("error")}
+            for e in (ai_plan.get("small") or [])
+        ],
+        "vram_after_mb": ai_plan.get("vram_after_mb"),
+    }
+
+
 # --------------------------------------------------------------------------
 # 引擎
 # --------------------------------------------------------------------------
@@ -525,7 +704,11 @@ class Engine:
             return {"count": 0, "failed": 0}
         log("found pending state, recovering")
         resumed, failed = 0, 0
-        entries = list(sess.get("stata", [])) + list(sess.get("others", []))
+        entries = (
+            list(sess.get("stata", []))
+            + list(sess.get("others", []))
+            + list(sess.get("ai_procs", []))
+        )
         for e in entries:
             if not e.get("suspended"):
                 continue
@@ -607,23 +790,31 @@ class Engine:
             "stata": discover_stata(),
             "apps": list_background_apps(),
             "trim": list_trim_candidates(6),
+            "ai_procs": discover_local_ai_processes(),
             "admin": winmem.is_admin(),
             "local_ai": ai,
         }
 
-    # ---------- 开始游戏模式 ----------
-    def start(self, deep_pause: bool = False) -> dict:
+    # ---------- 开始（标准 / AI 让路 / 深度） ----------
+    def start(self, deep_pause: Optional[bool] = None, mode: Optional[str] = None) -> dict:
         if self.active and self.session:
             return self.report or {}
+        if mode not in MODE_VALUES:
+            mode = MODE_DEEP if deep_pause else MODE_STANDARD
+        deep_pause = (mode == MODE_DEEP)
+        ai_only = (mode == MODE_AI)
+        use_ai = mode in (MODE_AI, MODE_DEEP)
         started_at = time.time()
         before_mem = winmem.get_memory_status()
         before_vram = winmem.query_vram()
         session: dict = {
             "active": True,
             "started_at": started_at,
+            "mode": mode,
             "deep_pause": bool(deep_pause),
             "stata": [],
             "others": [],
+            "ai_procs": [],
             "explorer": [],
             "trim_all": {},
             "before_mem": before_mem,
@@ -634,12 +825,12 @@ class Engine:
         self.session = session
         self.active = True
         self._write_state(session)
-        log(f"start game mode deep={deep_pause} before_avail={before_mem['avail_mb']}MB vram={(before_vram or {}).get('used_mb')}")
+        log(f"start mode={mode} before_avail={before_mem['avail_mb']}MB vram={(before_vram or {}).get('used_mb')}")
 
         try:
-            # 0) 深度模式：暂卸本地 AI 模型（本机显存/内存第一大户）
+            # 0) AI 让路 / 深度：暂卸本地 AI 模型（本机显存/内存第一大户）
             #    先写计划再卸载：就算助手此刻崩溃，下次启动也会自动重载模型
-            if deep_pause:
+            if use_ai:
                 try:
                     plan = localai.snapshot()
                     if plan["big"] or plan["small"]:
@@ -669,6 +860,11 @@ class Engine:
                         log("local ai: nothing resident to unload")
                 except Exception as exc:
                     log(f"local ai unload error: {exc}")
+
+            # AI 让路模式：只处理本地 AI 其余进程，然后直接收官；
+            # 不冻结 Stata、不冻结其他带窗口软件、不做全局回收与系统级清理
+            if ai_only:
+                return self._start_ai_only(session, before_mem, before_vram, started_at)
 
             # 1) Stata：先最小化窗口，再挂起并回收工作集
             for st in discover_stata():
@@ -801,24 +997,12 @@ class Engine:
             if before_vram and after_vram:
                 vram_delta = round(before_vram["used_mb"] - after_vram["used_mb"], 1)
             ai_plan = session.get("local_ai")
-            local_ai_report = None
-            if ai_plan:
-                local_ai_report = {
-                    "planned": bool(ai_plan.get("planned")),
-                    "big": [
-                        {"port": e.get("port"), "model": e.get("model"), "ok": bool(e.get("ok")), "error": e.get("error")}
-                        for e in (ai_plan.get("big") or [])
-                    ],
-                    "small": [
-                        {"model": e.get("model"), "ok": bool(e.get("ok")), "error": e.get("error")}
-                        for e in (ai_plan.get("small") or [])
-                    ],
-                    "vram_after_mb": ai_plan.get("vram_after_mb"),
-                }
+            local_ai_report = _local_ai_report(ai_plan)
 
             report = {
                 "ok": True,
                 "started_at": started_at,
+                "mode": mode,
                 "deep_pause": bool(deep_pause),
                 "before_mem": before_mem,
                 "after_mem": after_mem,
@@ -870,6 +1054,131 @@ class Engine:
                 log(f"rollback failed: {exc}")
             raise
 
+    # ---------- AI 让路模式：只释放本地 AI 的显存与内存 ----------
+    def _start_ai_only(self, session: dict, before_mem: dict, before_vram: Optional[dict], started_at: float) -> dict:
+        """模型已暂卸后调用：回收本地 AI 进程工作集，挂起无法卸载的其他本地大模型进程。
+
+        不冻结 Stata、不冻结任何其他带窗口软件、不做全局工作集回收与系统级清理，
+        因此让路期间浏览器、聊天工具等照常使用。
+        """
+        log("ai-only: handling local AI processes (other apps untouched)")
+        for proc in discover_local_ai_processes():
+            pid, ct = int(proc["pid"]), proc["create_time"]
+            if not _alive_same(pid, ct):
+                continue
+            entry = {
+                "kind": "ai",
+                "pid": pid,
+                "create_time": ct,
+                "name": proc["name"],
+                "display": proc["display"],
+                "ai_kind": proc["kind"],
+                "title": "",
+                "ws_before": float(proc["ws_mb"] or 0),
+                "ws_after": 0.0,
+                "suspended": False,
+                "trimmed": False,
+                "windows": [],
+            }
+            if _alive_same(pid, ct):
+                entry["trimmed"] = winmem.trim_process(pid, ct)
+                if proc.get("suspend"):
+                    ok_suspend = winmem.suspend_process(pid, ct)
+                    entry["suspended"] = ok_suspend
+                    if not ok_suspend:
+                        log(f"ai proc suspend failed {entry['display']} pid={pid}")
+                    time.sleep(0.03)
+                entry["ws_after"] = winmem.get_process_working_set(pid, ct)
+            session["ai_procs"].append(entry)
+            self._write_state(session)
+            log(
+                f"ai proc {entry['display']} pid={pid} kind={proc['kind']} "
+                f"ws {entry['ws_before']:.0f}->{entry['ws_after']:.0f}MB suspended={entry['suspended']}"
+            )
+
+        # 等模型卸载后的内存页面回收稳定一小会儿
+        time.sleep(0.5)
+        after_mem = winmem.get_memory_status()
+        deadline = time.time() + 1.2
+        while time.time() < deadline:
+            time.sleep(0.15)
+            cur = winmem.get_memory_status()
+            if cur["avail_mb"] > after_mem["avail_mb"] + 8:
+                after_mem = cur
+            else:
+                break
+        after_vram = winmem.query_vram()
+
+        ai_entries = session.get("ai_procs") or []
+        ai_saved = sum(max(0.0, float(e.get("ws_before", 0)) - float(e.get("ws_after", 0))) for e in ai_entries)
+        ai_paused = sum(1 for e in ai_entries if e.get("suspended"))
+        freed_avail = after_mem["avail_mb"] - before_mem["avail_mb"]
+        vram_delta = None
+        if before_vram and after_vram:
+            vram_delta = round(before_vram["used_mb"] - after_vram["used_mb"], 1)
+        local_ai_report = _local_ai_report(session.get("local_ai"))
+        top_ai = sorted(
+            ai_entries, key=lambda x: float(x.get("ws_before", 0)) - float(x.get("ws_after", 0)), reverse=True
+        )
+
+        report = {
+            "ok": True,
+            "started_at": started_at,
+            "mode": MODE_AI,
+            "deep_pause": False,
+            "before_mem": before_mem,
+            "after_mem": after_mem,
+            "before_vram": before_vram,
+            "after_vram": after_vram,
+            "freed_avail_mb": round(freed_avail, 1),
+            "trimmed_ws_mb": round(ai_saved, 1),
+            "stata_saved_mb": 0.0,
+            "others_saved_mb": round(ai_saved, 1),
+            "all_procs_saved_mb": 0.0,
+            "all_procs_trimmed_count": 0,
+            "explorer_saved_mb": 0.0,
+            "top_trimmed": [
+                {"display": r["display"], "saved_mb": round(max(0.0, float(r["ws_before"]) - float(r["ws_after"])), 1)}
+                for r in top_ai[:6]
+            ],
+            "stata_count": 0,
+            "stata_suspended_count": 0,
+            "stata_ws_before_mb": 0.0,
+            "stata_ws_after_mb": 0.0,
+            "others_count": 0,
+            "others_paused_count": 0,
+            "others_trimmed_count": 0,
+            "others": [],
+            "ai_processes": [
+                {
+                    "display": e["display"],
+                    "ai_kind": e.get("ai_kind", ""),
+                    "ws_before": round(float(e.get("ws_before", 0)), 1),
+                    "ws_after": round(float(e.get("ws_after", 0)), 1),
+                    "paused": bool(e.get("suspended")),
+                }
+                for e in ai_entries
+            ],
+            "ai_procs_count": len(ai_entries),
+            "ai_procs_saved_mb": round(ai_saved, 1),
+            "ai_procs_paused_count": ai_paused,
+            "vram_delta_mb": vram_delta,
+            "local_ai": local_ai_report,
+            "system_cleanup": {},
+            "admin": winmem.is_admin(),
+        }
+        session["report"] = report
+        self.report = report
+        self._write_state(session)
+        log(
+            f"start done mode={MODE_AI} used={after_mem.get('used_mb')}MB avail={after_mem.get('avail_mb')}MB "
+            f"freed_avail={report['freed_avail_mb']}MB ai_procs={len(ai_entries)}({ai_paused}) "
+            f"ai_ws_saved={report['ai_procs_saved_mb']}MB "
+            f"vram={(before_vram or {}).get('used_mb')}->{(after_vram or {}).get('used_mb')} delta={vram_delta} "
+            f"ai_unloaded={[e['model'] for e in (local_ai_report or {}).get('big', []) if e['ok']]}"
+        )
+        return report
+
     # ---------- 恢复 ----------
     def restore(self) -> dict:
         session = self.session or self._load_state()
@@ -880,9 +1189,13 @@ class Engine:
 
         restored_at = time.time()
         started_at = float(session.get("started_at") or restored_at)
-        entries = list(session.get("stata", [])) + list(session.get("others", []))
+        entries = (
+            list(session.get("stata", []))
+            + list(session.get("others", []))
+            + list(session.get("ai_procs", []))
+        )
         resumed, failed = 0, 0
-        stata_resumed, other_resumed = 0, 0
+        stata_resumed, other_resumed, ai_resumed = 0, 0, 0
         for e in entries:
             if not e.get("suspended"):
                 continue
@@ -897,6 +1210,8 @@ class Engine:
                 resumed += 1
                 if e.get("kind") == "stata":
                     stata_resumed += 1
+                elif e.get("kind") == "ai":
+                    ai_resumed += 1
                 else:
                     other_resumed += 1
             else:
@@ -947,6 +1262,7 @@ class Engine:
             "resumed_count": resumed,
             "stata_resumed": stata_resumed,
             "other_resumed": other_resumed,
+            "ai_resumed": ai_resumed,
             "failed_count": failed,
             "windows_restored": windows_restored,
             "ai_reload": ai_reload,

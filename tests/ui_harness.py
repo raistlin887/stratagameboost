@@ -22,7 +22,8 @@ DATA.mkdir(parents=True, exist_ok=True)
 os.environ["SGB_DATA_DIR"] = str(DATA)
 os.environ.pop("SGB_EXTRA_STATA_PIDS", None)
 os.environ.pop("SGB_EXTRA_APP_PIDS", None)
-# 默认隔离真实本地 AI；深度模式测试改用 fake_localai 起的假服务
+os.environ.pop("SGB_AI_PIDS", None)
+# 默认隔离真实本地 AI；深度 / AI 让路测试改用 fake_localai 起的假服务
 os.environ["SGB_STRATA_DIR"] = str(HERE / "_ui_strata_iso_empty")
 os.environ["SGB_OLLAMA_BASE"] = "http://127.0.0.1:9"
 
@@ -106,7 +107,10 @@ steps = []
 failures = []
 dummy = None
 dummy2 = None
-DEEP = os.environ.get("UI_DEEP") == "1"
+ai_dummy = None
+MODE = os.environ.get("UI_MODE") or ("deep" if os.environ.get("UI_DEEP") == "1" else "standard")
+DEEP = MODE == "deep"
+AI_ONLY = MODE == "ai_only"
 NO_STATA = os.environ.get("UI_NO_STATA") == "1"
 # 记录是否意外弹出“未检测到 Stata”确认框（弹窗会卡住自动化，于是替换成记录后返回 False）
 ASKED = {"count": 0, "title": "", "body": ""}
@@ -145,13 +149,32 @@ def step1_idle():
     pre = application.pre or {}
     log_step(f"idle: pre stata={[(s['display'], s['pid']) for s in pre.get('stata', [])]} apps={len(pre.get('apps', []))} active={application.active} tray={application.tray_ok} local_ai={pre.get('local_ai')}")
     log_step("idle hint: " + application.idle_hint.cget("text"))
+    log_step("idle opt: mode=" + str(application.mode_var.get()) + " | " + application.opt_hint.cget("text"))
     log_step("idle texts: " + json.dumps({
         "kicker": application.idle_kicker.cget("text"),
         "title": application.idle_title.cget("text"),
         "desc1": application.idle_desc1.cget("text"),
         "desc2": application.idle_desc2.cget("text"),
+        "btn": application.main_btn.cget("text"),
+        "preview": application.apps_preview.cget("text"),
     }, ensure_ascii=False))
-    if NO_STATA:
+    if AI_ONLY:
+        if not any(i.get("loaded") for i in ((pre.get("local_ai") or {}).get("big") or [])):
+            fail("AI_ONLY: precheck did not see fake local AI as loaded")
+        if application.mode_var.get() != appmod.MODE_LABELS[engine.MODE_AI]:
+            fail("AI_ONLY: mode selector not set to AI 让路: " + application.mode_var.get())
+        title = application.idle_title.cget("text")
+        kicker = application.idle_kicker.cget("text")
+        if "未检测到 Stata" in title or "未检测到 Stata" in application.idle_desc1.cget("text"):
+            fail("AI_ONLY idle should not mention 未检测到 Stata: " + title)
+        if "本地 AI" not in title or "显存" not in title:
+            fail("AI_ONLY idle title should point at local AI/VRAM: " + title)
+        if "AI 让路" not in kicker:
+            fail("AI_ONLY idle kicker should mention AI 让路: " + kicker)
+        if "暂卸本地 AI" not in application.main_btn.cget("text"):
+            fail("AI_ONLY idle main button wrong: " + application.main_btn.cget("text"))
+        grab(appmod.APP_TITLE, SHOTS / "auto_idle_ai.png")
+    elif NO_STATA:
         if pre.get("stata"):
             fail("expected no Stata in NO_STATA mode, got: " + str(pre.get("stata")))
         if not any(i.get("loaded") for i in ((pre.get("local_ai") or {}).get("big") or [])):
@@ -194,15 +217,70 @@ def step3_active(t0):
         return
     # 立刻截图，赶在自动缩托盘之前（active 后 2.2 秒才隐藏）
     r = application.report or {}
-    log_step("report: " + json.dumps({k: r.get(k) for k in ("trimmed_ws_mb", "stata_saved_mb", "stata_count", "stata_suspended_count", "others_count", "others_paused_count", "vram_delta_mb", "freed_avail_mb")}, ensure_ascii=False))
+    log_step("report: " + json.dumps({k: r.get(k) for k in ("mode", "trimmed_ws_mb", "stata_saved_mb", "stata_count", "stata_suspended_count", "others_count", "others_paused_count", "ai_procs_count", "ai_procs_paused_count", "ai_procs_saved_mb", "vram_delta_mb", "freed_avail_mb")}, ensure_ascii=False, default=str))
     log_step("UI texts: " + json.dumps({
+        "pill": application.status_pill.cget("text"),
+        "btn": application.main_btn.cget("text"),
         "title": application.act_title.cget("text"),
         "desc1": application.act_desc1.cget("text"),
         "desc2": application.act_desc2.cget("text"),
         "vram": application.act_vram.cget("text"),
         "tip": application.act_tip.cget("text"),
-    }, ensure_ascii=False))
-    if NO_STATA:
+        "preview": application.apps_preview.cget("text"),
+    }, ensure_ascii=False, default=str))
+    if AI_ONLY:
+        d1 = application.act_desc1.cget("text")
+        if "已暂卸本地 AI 模型" not in d1:
+            fail("AI active desc1 wrong: " + d1)
+        if "其他软件照常运行" not in d1 and "其他 AI 进程" not in d1:
+            fail("AI active desc1 should stress other apps untouched: " + d1)
+        if application.status_pill.cget("text") != "AI 让路中":
+            fail("AI active pill wrong: " + application.status_pill.cget("text"))
+        if application.main_btn.cget("text") != "恢复本地 AI":
+            fail("AI active main button wrong: " + application.main_btn.cget("text"))
+        d2 = application.act_desc2.cget("text")
+        if "本地 AI 进程回收" not in d2 and "可用" not in d2:
+            fail("AI active desc2 wrong: " + d2)
+        if "本地 AI 已暂卸" not in application.act_vram.cget("text"):
+            fail("AI active vram should mention local AI unloaded: " + application.act_vram.cget("text"))
+        if "重新加载本地 AI 模型" not in application.act_tip.cget("text"):
+            fail("AI active tip wrong: " + application.act_tip.cget("text"))
+        if "已暂卸本地 AI 模型" not in application.apps_preview.cget("text"):
+            fail("AI active preview wrong: " + application.apps_preview.cget("text"))
+        if r.get("mode") != engine.MODE_AI:
+            fail("AI active report mode wrong: " + str(r.get("mode")))
+        if r.get("stata_count", 0) != 0 or r.get("others_count", 0) != 0:
+            fail("AI mode must not pause Stata or other apps: " + json.dumps({k: r.get(k) for k in ("stata_count", "others_count")}))
+        lai = r.get("local_ai") or {}
+        if not (lai.get("big") and lai["big"][0].get("ok")):
+            fail("AI active report missing local_ai unload: " + json.dumps(lai, ensure_ascii=False))
+        elif fake is not None and fake.state["loaded"]:
+            fail("fake local ai model still loaded after AI start")
+        if fake is not None and fake.state["small_loaded"]:
+            fail("fake ollama small model still loaded after AI start")
+        if dummy is not None:
+            # 用户的核心要求：AI 让路模式不挂起其他软件（这里用 dummy Stata 充当“其他软件”）
+            hb_s = HERE / "hb_auto.txt"
+            v1 = hb_s.read_text(encoding="utf-8").strip()
+            time.sleep(0.6)
+            v2 = hb_s.read_text(encoding="utf-8").strip()
+            if v1 == v2:
+                fail("dummy Stata was frozen in AI 让路 mode (must not touch other apps)")
+            else:
+                log_step("dummy Stata keeps running in AI 让路 mode OK")
+            if any(w.minimized for w in winmem.get_windows_for_pid(dummy.pid)):
+                fail("dummy Stata window was minimized in AI 让路 mode")
+        if ai_dummy is not None:
+            hb3 = HERE / "hb_auto_ai.txt"
+            snap3 = hb3.read_text(encoding="utf-8").strip()
+            time.sleep(0.5)
+            if hb3.read_text(encoding="utf-8").strip() != snap3:
+                fail("other local AI dummy heartbeat still advancing (should be suspended)")
+            else:
+                log_step("other local AI dummy suspended OK")
+            if not any(p.get("paused") for p in (r.get("ai_processes") or [])):
+                fail("AI active report missing paused AI proc")
+    elif NO_STATA:
         d1 = application.act_desc1.cget("text")
         if "已暂卸本地 AI 模型" not in d1:
             fail("NO_STATA active desc1 should report local AI unloaded: " + d1)
@@ -212,7 +290,7 @@ def step3_active(t0):
         fail("active desc1 missing/wrong: " + application.act_desc1.cget("text"))
     if "释放" not in application.act_title.cget("text") and "已腾出" not in application.act_title.cget("text"):
         fail("active title wrong: " + application.act_title.cget("text"))
-    suffix = "_deep" if DEEP else ""
+    suffix = "_ai" if AI_ONLY else ("_deep" if DEEP else "")
     grab(appmod.APP_TITLE, SHOTS / f"auto_active{suffix}.png")
     if DEEP:
         r_now = application.report or {}
@@ -246,7 +324,19 @@ def step4_after_hide():
     if state != "withdrawn":
         fail(f"auto-hide failed, state={state}")
     # 进程仍应处于挂起：心跳对比（无 Stata 场景没有 dummy Stata）
-    if not NO_STATA:
+    if AI_ONLY:
+        if dummy is not None:
+            hb = HERE / "hb_auto.txt"
+            v1 = hb.read_text(encoding="utf-8").strip()
+            time.sleep(0.5)
+            v2 = hb.read_text(encoding="utf-8").strip()
+            if v1 == v2:
+                fail("dummy Stata frozen while app hidden in AI 让路 mode")
+            else:
+                log_step("dummy Stata keeps running while hidden (AI 让路) OK")
+        else:
+            log_step("AI_ONLY + NO_STATA: no dummy Stata to check")
+    elif not NO_STATA:
         hb = HERE / "hb_auto.txt"
         snap = hb.read_text(encoding="utf-8").strip()
         time.sleep(0.5)
@@ -278,7 +368,7 @@ def step5_restored(t0):
     }, ensure_ascii=False))
     if application.idle_kicker.cget("text") != "已恢复原状":
         fail("idle kicker not restored: " + application.idle_kicker.cget("text"))
-    if DEEP:
+    if DEEP or AI_ONLY:
         if "本地 AI 模型已重新加载" not in application.idle_hint.cget("text"):
             fail("restored idle hint missing ai reloaded note: " + application.idle_hint.cget("text"))
         if fake is not None and not fake.state["loaded"]:
@@ -286,11 +376,17 @@ def step5_restored(t0):
         rel = (application.last_restore or {}).get("ai_reload") or {}
         if not rel.get("ok"):
             fail("restore report ai_reload not ok: " + json.dumps(rel, ensure_ascii=False))
+    if AI_ONLY:
+        lr = application.last_restore or {}
+        if ai_dummy is not None and int(lr.get("ai_resumed", 0) or 0) < 1:
+            fail("restore report missing ai_resumed for AI dummy: " + json.dumps({k: lr.get(k) for k in ("ai_resumed", "resumed_count")}))
+        if "本地 AI 进程已恢复运行" not in application.idle_desc1.cget("text"):
+            fail("AI restored desc1 wrong: " + application.idle_desc1.cget("text"))
     root.after(400, lambda: step6_shot(t0))
 
 
 def step6_shot(t0):
-    suffix = "_deep" if DEEP else ""
+    suffix = "_ai" if AI_ONLY else ("_deep" if DEEP else "")
     grab(appmod.APP_TITLE, SHOTS / f"auto_restored{suffix}.png")
     if not NO_STATA:
         hb = HERE / "hb_auto.txt"
@@ -298,9 +394,9 @@ def step6_shot(t0):
         time.sleep(0.6)
         v2 = hb.read_text(encoding="utf-8").strip()
         if v1 == v2:
-            fail("dummy Stata heartbeat not resumed after restore")
+            fail("dummy Stata heartbeat not running after restore")
         else:
-            log_step("dummy Stata heartbeat resumed OK")
+            log_step("dummy Stata heartbeat running OK")
     if DEEP:
         hb2 = HERE / "hb_auto_other.txt"
         o1 = hb2.read_text(encoding="utf-8").strip()
@@ -310,6 +406,15 @@ def step6_shot(t0):
             fail("background dummy heartbeat not resumed after restore")
         else:
             log_step("background dummy heartbeat resumed OK")
+    if AI_ONLY and ai_dummy is not None:
+        hb3 = HERE / "hb_auto_ai.txt"
+        a1 = hb3.read_text(encoding="utf-8").strip()
+        time.sleep(0.6)
+        a2 = hb3.read_text(encoding="utf-8").strip()
+        if a1 == a2:
+            fail("other local AI dummy heartbeat not resumed after restore")
+        else:
+            log_step("other local AI dummy heartbeat resumed OK")
     root.after(200, finish)
 
 
@@ -355,7 +460,7 @@ def _record_ask(title=None, message=None, **kw):
 
 
 def main():
-    global dummy, dummy2, application, root, fake
+    global dummy, dummy2, ai_dummy, application, root, fake
     appmod.messagebox.askyesno = _record_ask
     hb = HERE / "hb_auto.txt"
     if not NO_STATA:
@@ -367,7 +472,7 @@ def main():
         dummy = None
         os.environ.pop("SGB_EXTRA_STATA_PIDS", None)
         log_step("NO_STATA: no dummy Stata process")
-    if DEEP:
+    if DEEP or AI_ONLY:
         from fake_localai import FakeLocalAI, SMALL
 
         fake_dir = HERE / "_ui_strata_fake"
@@ -375,17 +480,24 @@ def main():
         fake = FakeLocalAI(loaded=True, small_loaded=[SMALL], unload_delay=0.15, load_delay=0.5).start()
         fake.install_env(fake_dir)
         log_step(f"fake local ai: strata port={fake.strata_port} ollama port={fake.ollama_port}")
+    if DEEP:
         dummy2 = spawn_dummy(HERE / "hb_auto_other.txt", "Chrome - 自动验收后台")
         os.environ["SGB_EXTRA_APP_PIDS"] = str(dummy2.pid)
         log_step(f"other dummy pid={dummy2.pid} ws={winmem.get_process_working_set(dummy2.pid):.0f}MB")
+    if AI_ONLY:
+        # 模拟“其他本地大模型软件”（如 LM Studio）：应被挂起并在恢复时恢复
+        ai_dummy = spawn_dummy(HERE / "hb_auto_ai.txt", "LM Studio - 自动验收本地AI")
+        os.environ["SGB_AI_PIDS"] = str(ai_dummy.pid)
+        log_step(f"ai dummy pid={ai_dummy.pid} ws={winmem.get_process_working_set(ai_dummy.pid):.0f}MB")
     ctk.set_appearance_mode("dark")
     ctk.set_default_color_theme("blue")
     root = ctk.CTk()
     root.withdraw()
     application = appmod.StrataBoostApp(root)
-    if DEEP:
-        application.deep_var.set(True)
-        application._on_deep_toggle()
+    if MODE != "standard":
+        application.mode_var.set(appmod.MODE_LABELS[MODE])
+        application._on_mode_change()
+    log_step(f"mode={MODE} selector={application.mode_var.get()} separate={AI_ONLY or NO_STATA}")
     root.after(80, application.show_window)
     root.after(3600, step1_idle)
     root.after(30000, watchdog)
@@ -402,24 +514,16 @@ if __name__ == "__main__":
                 application.engine.restore()
         except Exception:
             pass
-        if dummy is not None:
-            try:
-                dummy.terminate()
-                dummy.wait(timeout=3)
-            except Exception:
+        for _p in (dummy, dummy2, ai_dummy):
+            if _p is not None:
                 try:
-                    dummy.kill()
+                    _p.terminate()
+                    _p.wait(timeout=3)
                 except Exception:
-                    pass
-        if dummy2 is not None:
-            try:
-                dummy2.terminate()
-                dummy2.wait(timeout=3)
-            except Exception:
-                try:
-                    dummy2.kill()
-                except Exception:
-                    pass
+                    try:
+                        _p.kill()
+                    except Exception:
+                        pass
         if fake is not None:
             fake.stop()
             log_step("fake local ai stopped")

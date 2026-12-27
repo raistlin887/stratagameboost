@@ -295,6 +295,31 @@ def unload(plan: dict) -> dict:
     return plan
 
 
+def _is_busy_error(err: str | None) -> bool:
+    """Strata 服务端暂时忙（有请求在跑或排队）导致的加载失败，值得等一等再试。"""
+    text = str(err or "").lower()
+    return any(k in text for k in ("running or queued", "busy", "queued", "loading", "in progress"))
+
+
+def _load_with_retry(inst: dict, timeout: float, busy_wait: float = 45.0) -> tuple[bool, str | None]:
+    """加载模型：普通失败重试 1 次；服务端正忙时每 3 秒重试，最多等 busy_wait 秒。"""
+    ok, err = _load_one(inst, timeout)
+    plain_retried = 0
+    busy_deadline = time.time() + busy_wait
+    while not ok:
+        if _is_busy_error(err):
+            if time.time() >= busy_deadline:
+                break
+            time.sleep(3.0)
+        else:
+            if plain_retried >= 1:
+                break
+            plain_retried += 1
+            time.sleep(2.0)
+        ok, err = _load_one(inst, timeout)
+    return ok, err
+
+
 def reload(todo: dict, timeout: float = 600.0) -> dict:
     """重新加载之前暂卸的模型。返回结果字典（ok 只取决于 Strata 大模型）。"""
     big_out: list[dict] = []
@@ -308,10 +333,7 @@ def reload(todo: dict, timeout: float = 600.0) -> dict:
             big_out.append({"port": port, "model": model, "ok": False, "seconds": 0.0, "error": "未找到 Strata 实例"})
             continue
         t0 = time.time()
-        ok, err = _load_one(inst, timeout)
-        if not ok:
-            time.sleep(2.0)
-            ok, err = _load_one(inst, timeout)
+        ok, err = _load_with_retry(inst, timeout)
         big_out.append(
             {
                 "port": inst["port"],
